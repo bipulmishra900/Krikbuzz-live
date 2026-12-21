@@ -7,6 +7,8 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+let autoSimEnabled = true;
+
 let matchState = {
   matchId: 'ind-vs-aus',
   title: 'IND vs AUS - Live T20',
@@ -17,8 +19,12 @@ let matchState = {
   updatedAt: new Date().toISOString(),
 };
 
-app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
-app.get('/api/score', (req, res) => res.json(matchState));
+function advanceOver(overs) {
+  const whole = Math.floor(overs);
+  const balls = Math.round((overs - whole) * 10);
+  if (balls >= 5) return Number((whole + 1).toFixed(1));
+  return Number((whole + (balls + 1) / 10).toFixed(1));
+}
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
@@ -30,6 +36,81 @@ function broadcast(data) {
   });
 }
 
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', autoSimEnabled });
+});
+
+app.get('/api/score', (req, res) => {
+  res.json(matchState);
+});
+
+// Toggle automatic ball simulation on/off
+app.post('/api/auto', (req, res) => {
+  if (typeof req.body?.enabled === 'boolean') {
+    autoSimEnabled = req.body.enabled;
+  } else {
+    autoSimEnabled = !autoSimEnabled;
+  }
+  res.json({ ok: true, autoSimEnabled });
+});
+
+// Manual ball / score update endpoint
+app.post('/api/score', (req, res) => {
+  const {
+    runs = 0,
+    wickets = 0,
+    ballLabel,
+    commentary,
+    advanceBall = true,
+    reset = false,
+    pauseAuto = true,
+  } = req.body || {};
+
+  if (pauseAuto) {
+    autoSimEnabled = false;
+  }
+
+  if (reset) {
+    matchState = {
+      matchId: 'ind-vs-aus',
+      title: 'IND vs AUS - Live T20',
+      teamA: { name: 'IND', runs: 0, wickets: 0, overs: 0.0 },
+      teamB: { name: 'AUS', target: null, status: 'Yet to bat' },
+      lastBall: 'Match reset - ready for first ball.',
+      recentBalls: [],
+      updatedAt: new Date().toISOString(),
+    };
+    broadcast({ type: 'score_update', data: matchState });
+    return res.json({ ok: true, autoSimEnabled, data: matchState });
+  }
+
+  const addRuns = Number(runs) || 0;
+  const addWickets = Number(wickets) || 0;
+
+  matchState.teamA.runs = Math.max(0, matchState.teamA.runs + addRuns);
+  matchState.teamA.wickets = Math.min(10, Math.max(0, matchState.teamA.wickets + addWickets));
+
+  if (advanceBall) {
+    matchState.teamA.overs = advanceOver(matchState.teamA.overs);
+  }
+
+  const derivedLabel =
+    ballLabel ||
+    (addWickets > 0 ? 'W' : String(addRuns));
+
+  matchState.lastBall =
+    commentary ||
+    (addWickets > 0
+      ? `WICKET! Manual wicket (${derivedLabel}).`
+      : `Manual ball: ${derivedLabel}`);
+
+  matchState.recentBalls = [...matchState.recentBalls.slice(-5), String(derivedLabel)];
+  matchState.updatedAt = new Date().toISOString();
+
+  broadcast({ type: 'score_update', data: matchState });
+  return res.json({ ok: true, autoSimEnabled, data: matchState });
+});
+
 const outcomes = [
   { runs: 0, wicket: 0, label: '0', text: 'Dot ball - good length delivery.' },
   { runs: 1, wicket: 0, label: '1', text: 'Single taken towards mid-on.' },
@@ -39,14 +120,9 @@ const outcomes = [
   { runs: 0, wicket: 1, label: 'W', text: 'WICKET! Clean bowled!' },
 ];
 
-function advanceOver(overs) {
-  const whole = Math.floor(overs);
-  const balls = Math.round((overs - whole) * 10);
-  if (balls >= 5) return Number((whole + 1).toFixed(1));
-  return Number((whole + (balls + 1) / 10).toFixed(1));
-}
-
 setInterval(() => {
+  if (!autoSimEnabled) return;
+
   if (matchState.teamA.wickets >= 10 || matchState.teamA.overs >= 20) {
     matchState.teamA = { name: 'IND', runs: 0, wickets: 0, overs: 0.0 };
     matchState.recentBalls = [];
