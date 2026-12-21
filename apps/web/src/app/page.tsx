@@ -8,8 +8,8 @@ export default function HomePage() {
   const [lastMsg, setLastMsg] = useState<string>('none');
 
   useEffect(() => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'ws://localhost:4000/ws';
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://krikbuzz-live-v7eu.onrender.com';
+    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'wss://krikbuzz-live-v7eu.onrender.com/ws';
 
     fetch(`${apiUrl}/api/health`)
       .then((r) => r.json())
